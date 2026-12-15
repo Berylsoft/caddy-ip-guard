@@ -1,0 +1,7 @@
+/caddy
+/dist/
+coverage.out
+*.test
+.DS_Store
+.gomodcache/
+.gocache/

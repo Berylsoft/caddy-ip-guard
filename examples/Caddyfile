@@ -1,0 +1,50 @@
+# Example: allow only listed networks to reach admin.example.com, while
+# public.example.com remains reachable from anywhere.
+#
+# The same scope is applied to HTTP/3 via the packet connection wrapper.
+# QUIC cannot expose SNI to the packet layer, so domain-scoped rules are
+# applied conservatively there. See README.md for details.
+
+(ip_guard_rules) {
+	ip_guard {
+		mode allow
+		files /etc/caddy/allowlist.cidrs
+		domains admin.example.com
+		refresh_interval 30s
+	}
+}
+
+{
+	servers {
+		# Prevent a client from completing TLS with a public SNI and then
+		# sending a protected Host header.
+		strict_sni_host on
+
+		listener_wrappers {
+			import ip_guard_rules
+			# This placeholder MUST come after ip_guard so that the filter
+			# sees raw TLS ClientHello messages and can close connections
+			# before any TLS bytes are sent.
+			tls
+		}
+
+		packet_conn_wrappers {
+			import ip_guard_rules
+		}
+	}
+}
+
+# Explicit port-80 redirect sites are filtered by the same wrappers. If these
+# were omitted, Caddy's automatically generated redirect server would not
+# inherit the listeners' wrappers. See README.md.
+http://admin.example.com, http://public.example.com {
+	redir https://{host}{uri} permanent
+}
+
+admin.example.com {
+	respond "admin area"
+}
+
+public.example.com {
+	respond "public site"
+}
