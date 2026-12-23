@@ -15,6 +15,7 @@ Caddy 模块：
 - 支持 IPv4、IPv6、单个 IP（按 `/32` 或 `/128` 处理）、注释与空行
 - 作用域可按本地目标端口、目标域名或“端口 + 域名”组合限制
 - 未配置端口和域名时，对所有端口和域名生效
+- 可选 `allow_loopback`：放行来自回环地址的本机连接（用于健康检查等）
 - 拒绝连接时不发送 HTTP 响应、TLS Alert 或任何其他字节
 - 可选定时重新读取列表文件，无需重载 Caddy
 - 可选设置读取 SNI / HTTP 头时的超时
@@ -111,6 +112,7 @@ ip_guard {
 	file <path...>
 	port <port|start-end...>
 	domain <hostname...>
+	allow_loopback [true|false]
 	refresh_interval <duration>
 	inspect_timeout <duration>
 }
@@ -122,6 +124,7 @@ ip_guard {
 | `file` | 是 | CIDR 列表文件，可重复，也可一次给多个路径。复数形式 `files` 等价。 |
 | `port` | 否 | 本地目标端口或闭区间，如 `443`、`8443-8450`。可重复。复数形式 `ports` 等价。不配置表示所有端口。 |
 | `domain` | 否 | 目标域名，如 `example.com`、`*.example.com`。可重复。复数形式 `domains` 等价。不配置表示所有域名。 |
+| `allow_loopback` | 否 | 放行回环源地址（`127.0.0.0/8` 和 `::1`）。不带参数等价于 `true`，也可显式写 `false`。默认 `false`。详见下文“放行回环地址”。 |
 | `refresh_interval` | 否 | 定时检查并重新加载 `file` 的间隔。默认 `0`，关闭自动刷新。别名 `refresh`。 |
 | `inspect_timeout` | 否 | 需要判断域名时，等待 TLS ClientHello 或 HTTP 请求头的超时。默认 `5s`。 |
 
@@ -141,6 +144,7 @@ ip_guard {
       "files": ["/etc/caddy/allowlist.cidrs"],
       "ports": ["443"],
       "domains": ["admin.example.com", "*.internal.example.com"],
+      "allow_loopback": true,
       "refresh_interval": "30s",
       "inspect_timeout": "5s"
     },
@@ -152,7 +156,8 @@ ip_guard {
       "mode": "allow",
       "files": ["/etc/caddy/allowlist.cidrs"],
       "ports": ["443"],
-      "domains": ["admin.example.com"]
+      "domains": ["admin.example.com"],
+      "allow_loopback": true
     }
   ]
 }
@@ -168,7 +173,7 @@ ip_guard {
 - 同一行出现多个条目、非法地址或非法前缀会导致 Caddy 加载配置失败；自动刷新时则会保留上一次成功加载的列表并记录错误。
 - IPv4-mapped IPv6 地址会被规范化为 IPv4 后匹配；列表中的 `::ffff:203.0.113.0/120` 也按 IPv4 前缀处理。
 
-白名单为空时，作用域内所有连接都会被拒绝，插件会在加载时记录一条警告。
+白名单为空时，作用域内所有连接都会被拒绝；如果启用了 `allow_loopback`，回环地址除外。插件会在加载时记录一条警告。
 
 ## 行为与语义
 
@@ -183,6 +188,12 @@ ip_guard {
   - 当前只匹配 DNS 主机名，不匹配 IPv6 字面量形式的 `Host`。
 - **全部**：`ports` 和 `domains` 都为空时，规则对所有端口和域名生效。
 - **IP 来源**：使用连接的对端地址，不读取 `X-Forwarded-For`。如果前面有反向代理，请使用 PROXY protocol 并确保 `proxy_protocol` 包装器在 `ip_guard` 之前。
+
+### 放行回环地址
+
+启用 `allow_loopback` 后，来自回环源地址（`127.0.0.0/8` 或 `::1`）的连接会立即放行。该判断先于名单匹配、端口作用域和域名探测执行，因此对 `allow` 和 `deny` 两种模式、TCP 连接以及 HTTP/3 UDP 数据包都生效。它用于本机健康检查和探测，是对本机客户端的显式放行。默认关闭。
+
+该选项覆盖整个 IPv4 回环网段，而不仅是 `127.0.0.1`；IPv4-mapped IPv6 回环地址会先被规范化。
 
 ### 拒绝方式：不写任何字节
 
@@ -359,6 +370,7 @@ go build ./...
 - 被拒绝 TLS 连接收到零字节
 - 域名作用域下的 HTTP 往返与原始字节重放
 - UDP 丢弃/放行、端口作用域
+- TCP 与 HTTP/3 UDP 的回环地址放行
 - Caddyfile 解析、自动刷新
 
 ## 限制

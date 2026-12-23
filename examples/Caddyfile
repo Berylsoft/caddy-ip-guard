@@ -10,6 +10,8 @@
 		mode allow
 		files /etc/caddy/allowlist.cidrs
 		domains admin.example.com
+		# Allow local health checks and probes from 127.0.0.0/8 and ::1.
+		allow_loopback
 		refresh_interval 30s
 	}
 }

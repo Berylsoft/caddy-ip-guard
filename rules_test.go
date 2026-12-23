@@ -314,6 +314,87 @@ func TestDropPacket(t *testing.T) {
 	}
 }
 
+func TestLoopbackExemption(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		mode          string
+		content       string
+		domains       []string
+		allowLoopback bool
+		peer          string
+		wantInitial   initialDecision
+		wantDrop      bool
+	}{
+		{
+			name: "allow mode loopback enabled", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: true, peer: "127.0.0.1", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "allow mode loopback disabled", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: false, peer: "127.0.0.1", wantInitial: initialReject, wantDrop: true,
+		},
+		{
+			name: "allow mode non-loopback remains rejected", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: true, peer: "198.51.100.1", wantInitial: initialReject, wantDrop: true,
+		},
+		{
+			name: "allow mode IPv6 loopback", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: true, peer: "::1", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "allow mode wider loopback range", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: true, peer: "127.0.0.2", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "allow mode IPv4-mapped loopback", mode: "allow", content: "192.0.2.1\n",
+			allowLoopback: true, peer: "::ffff:127.0.0.1", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "allow mode loopback skips domain inspection", mode: "allow", content: "192.0.2.1\n",
+			domains: []string{"admin.example.com"}, allowLoopback: true, peer: "127.0.0.1",
+			wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "allow mode non-loopback still inspects domain", mode: "allow", content: "192.0.2.1\n",
+			domains: []string{"admin.example.com"}, allowLoopback: true, peer: "198.51.100.1",
+			wantInitial: initialInspect, wantDrop: true,
+		},
+		{
+			name: "deny mode loopback listed with option", mode: "deny", content: "127.0.0.1\n",
+			allowLoopback: true, peer: "127.0.0.1", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "deny mode loopback listed without option", mode: "deny", content: "127.0.0.1\n",
+			allowLoopback: false, peer: "127.0.0.1", wantInitial: initialReject, wantDrop: true,
+		},
+		{
+			name: "deny mode IPv6 loopback listed with option", mode: "deny", content: "::1\n",
+			allowLoopback: true, peer: "::1", wantInitial: initialAllow, wantDrop: false,
+		},
+		{
+			name: "deny mode non-loopback listed with option", mode: "deny", content: "198.51.100.1\n",
+			allowLoopback: true, peer: "198.51.100.1", wantInitial: initialReject, wantDrop: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeListFile(t, tc.content)
+			cfg := provisionConfig(t, &Config{
+				Mode:          tc.mode,
+				Files:         []string{path},
+				Domains:       tc.domains,
+				AllowLoopback: tc.allowLoopback,
+			})
+			peer := netip.MustParseAddr(tc.peer)
+			if got := cfg.initialDecision(peer, 443, true); got != tc.wantInitial {
+				t.Errorf("initialDecision(%s) = %v, want %v", tc.peer, got, tc.wantInitial)
+			}
+			if got := cfg.dropPacket(peer, 443, true); got != tc.wantDrop {
+				t.Errorf("dropPacket(%s) = %v, want %v", tc.peer, got, tc.wantDrop)
+			}
+		})
+	}
+}
+
 func TestParseMode(t *testing.T) {
 	for raw, want := range map[string]filterMode{
 		"allow":     modeAllow,

@@ -28,6 +28,7 @@ func TestJSONUnmarshal(t *testing.T) {
 		"files": ["/tmp/a.cidrs", "/tmp/b.cidrs"],
 		"ports": ["443", "8443-8450"],
 		"domains": ["example.com", "*.example.com"],
+		"allow_loopback": true,
 		"refresh_interval": "30s",
 		"inspect_timeout": "2s"
 	}`), &wrapper); err != nil {
@@ -46,6 +47,9 @@ func TestJSONUnmarshal(t *testing.T) {
 	if len(wrapper.Domains) != 2 || wrapper.Domains[1] != "*.example.com" {
 		t.Errorf("Domains = %#v", wrapper.Domains)
 	}
+	if !wrapper.AllowLoopback {
+		t.Error("AllowLoopback = false, want true")
+	}
 	if time.Duration(wrapper.RefreshInterval) != 30*time.Second {
 		t.Errorf("RefreshInterval = %v, want 30s", time.Duration(wrapper.RefreshInterval))
 	}
@@ -63,6 +67,7 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 		ports 8443-8450
 		domain example.com
 		domains *.example.com
+		allow_loopback
 		refresh_interval 30s
 		inspect_timeout 2s
 	}`)
@@ -82,11 +87,37 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 	if strings.Join(cfg.Domains, ",") != "example.com,*.example.com" {
 		t.Errorf("Domains = %#v", cfg.Domains)
 	}
+	if !cfg.AllowLoopback {
+		t.Error("AllowLoopback = false, want true")
+	}
 	if time.Duration(cfg.RefreshInterval) != 30*time.Second {
 		t.Errorf("RefreshInterval = %v, want 30s", time.Duration(cfg.RefreshInterval))
 	}
 	if time.Duration(cfg.InspectTimeout) != 2*time.Second {
 		t.Errorf("InspectTimeout = %v, want 2s", time.Duration(cfg.InspectTimeout))
+	}
+}
+
+func TestAllowLoopbackBooleanValues(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{name: "bare directive", input: "ip_guard {\n\tallow_loopback\n}", want: true},
+		{name: "explicit true", input: "ip_guard {\n\tallow_loopback true\n}", want: true},
+		{name: "explicit false", input: "ip_guard {\n\tallow_loopback false\n}", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{}
+			d := caddyfile.NewTestDispenser(tc.input)
+			if err := cfg.UnmarshalCaddyfile(d); err != nil {
+				t.Fatalf("UnmarshalCaddyfile: %v", err)
+			}
+			if cfg.AllowLoopback != tc.want {
+				t.Fatalf("AllowLoopback = %v, want %v", cfg.AllowLoopback, tc.want)
+			}
+		})
 	}
 }
 
@@ -104,6 +135,8 @@ func TestUnmarshalCaddyfileErrors(t *testing.T) {
 		{name: "unknown subdirective", input: "ip_guard {\n\tmode allow\n\tnope x\n}"},
 		{name: "invalid refresh duration", input: "ip_guard {\n\trefresh_interval nope\n}"},
 		{name: "invalid inspect timeout", input: "ip_guard {\n\tinspect_timeout nope\n}"},
+		{name: "invalid allow loopback", input: "ip_guard {\n\tallow_loopback maybe\n}"},
+		{name: "allow loopback with two arguments", input: "ip_guard {\n\tallow_loopback true false\n}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{}

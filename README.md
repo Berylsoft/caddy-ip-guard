@@ -15,6 +15,7 @@ Caddy modules:
 - IPv4, IPv6, single IPs (treated as `/32` or `/128`), comments, and blank lines
 - Scopes by local destination port, destination domain, or both
 - All ports and domains when neither is configured
+- Optional `allow_loopback` exemption for local health checks and probes
 - Rejected connections receive no HTTP response, TLS alert, or any other bytes
 - Optional periodic list reloads without reloading Caddy
 - Optional timeout for SNI / HTTP header inspection
@@ -111,6 +112,7 @@ ip_guard {
 	file <path...>
 	port <port|start-end...>
 	domain <hostname...>
+	allow_loopback [true|false]
 	refresh_interval <duration>
 	inspect_timeout <duration>
 }
@@ -122,6 +124,7 @@ ip_guard {
 | `file` | Yes | CIDR list files. May be repeated or given multiple paths at once. The plural form `files` is equivalent. |
 | `port` | No | Local destination port or inclusive range, such as `443` or `8443-8450`. May be repeated. The plural form `ports` is equivalent. Omit for all ports. |
 | `domain` | No | Destination domain, such as `example.com` or `*.example.com`. May be repeated. The plural form `domains` is equivalent. Omit for all domains. |
+| `allow_loopback` | No | Allow loopback source addresses (`127.0.0.0/8` and `::1`) through the filter. A bare directive means `true`; `false` explicitly disables it. Default `false`. See "Loopback exemption" below. |
 | `refresh_interval` | No | Interval for periodically checking and reloading `file`. Defaults to `0` (disabled). Alias `refresh`. |
 | `inspect_timeout` | No | Timeout for waiting for the TLS ClientHello or HTTP request headers when the domain must be determined. Default `5s`. |
 
@@ -141,6 +144,7 @@ Use this inside `apps.http.servers.<name>`:
       "files": ["/etc/caddy/allowlist.cidrs"],
       "ports": ["443"],
       "domains": ["admin.example.com", "*.internal.example.com"],
+      "allow_loopback": true,
       "refresh_interval": "30s",
       "inspect_timeout": "5s"
     },
@@ -152,7 +156,8 @@ Use this inside `apps.http.servers.<name>`:
       "mode": "allow",
       "files": ["/etc/caddy/allowlist.cidrs"],
       "ports": ["443"],
-      "domains": ["admin.example.com"]
+      "domains": ["admin.example.com"],
+      "allow_loopback": true
     }
   ]
 }
@@ -168,7 +173,7 @@ Use this inside `apps.http.servers.<name>`:
 - Multiple entries on one line, invalid addresses, or invalid prefixes make Caddy fail to load the configuration. During an automatic refresh, the last successfully loaded list is retained and the error is logged.
 - IPv4-mapped IPv6 addresses are normalized to IPv4 before matching; `::ffff:203.0.113.0/120` in a list is also treated as an IPv4 prefix.
 
-An empty allow list rejects every in-scope connection, and the plugin logs a warning when loading.
+An empty allow list rejects every in-scope connection, except loopback peers when `allow_loopback` is enabled; the plugin logs a warning when loading.
 
 ## Behavior and semantics
 
@@ -183,6 +188,12 @@ An empty allow list rejects every in-scope connection, and the plugin logs a war
   - Only DNS hostnames are matched; IPv6 literal `Host` values are not.
 - **All**: when both `ports` and `domains` are empty, the rule applies to all ports and domains.
 - **IP source**: uses the connection's peer address and does not read `X-Forwarded-For`. If a reverse proxy is in front, use PROXY protocol and make sure the `proxy_protocol` wrapper precedes `ip_guard`.
+
+### Loopback exemption
+
+When `allow_loopback` is enabled, peers with loopback source addresses (`127.0.0.0/8` or `::1`) are allowed immediately. The exemption is evaluated before list membership, port scope, and domain inspection, so it applies to both `allow` and `deny` modes and to TCP connections as well as HTTP/3 UDP packets. It is intended for local health checks and probes and is an explicit bypass for local clients. The default is `false`.
+
+This option covers the whole IPv4 loopback range, not only `127.0.0.1`. IPv4-mapped IPv6 loopback addresses are normalized before the check.
 
 ### Rejection without writing any bytes
 
@@ -359,6 +370,7 @@ Tests cover:
 - zero bytes received by rejected TLS connections
 - HTTP round trips and raw-byte replay under domain scopes
 - UDP dropping/allowing and port scopes
+- loopback exemption for TCP and HTTP/3 UDP
 - Caddyfile parsing and automatic refresh
 
 ## Limitations

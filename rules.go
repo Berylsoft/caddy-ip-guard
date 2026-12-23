@@ -450,8 +450,13 @@ const (
 
 // initialDecision decides what to do with a TCP peer before reading any data.
 // It returns initialInspect only when the IP rule would reject the peer and
-// the configured domain scope can change that outcome.
+// the configured domain scope can change that outcome. Loopback peers are
+// allowed immediately when allow_loopback is enabled.
 func (c *Config) initialDecision(peer netip.Addr, port int, portKnown bool) initialDecision {
+	if c.allowLoopback && isLoopbackAddr(peer) {
+		return initialAllow
+	}
+
 	set := c.prefixes.Load()
 	listed := set != nil && set.contains(peer)
 	if !c.mode.rejects(listed) {
@@ -470,7 +475,12 @@ func (c *Config) initialDecision(peer netip.Addr, port int, portKnown bool) init
 // SNI, so a domain scope cannot be evaluated per request. Reject-worthy peers
 // are therefore dropped on every scoped port whenever domains are configured;
 // this fails closed instead of allowing HTTP/3 to bypass a domain-scoped rule.
+// Loopback peers are never dropped when allow_loopback is enabled.
 func (c *Config) dropPacket(peer netip.Addr, port int, portKnown bool) bool {
+	if c.allowLoopback && isLoopbackAddr(peer) {
+		return false
+	}
+
 	set := c.prefixes.Load()
 	listed := set != nil && set.contains(peer)
 	if !c.mode.rejects(listed) {
@@ -480,6 +490,10 @@ func (c *Config) dropPacket(peer netip.Addr, port int, portKnown bool) bool {
 		return false
 	}
 	return true
+}
+
+func isLoopbackAddr(addr netip.Addr) bool {
+	return addr.IsValid() && addr.Unmap().IsLoopback()
 }
 
 func peerIP(addr net.Addr) (netip.Addr, bool) {

@@ -201,6 +201,19 @@ func TestListenerInspectionDoesNotBlockAccept(t *testing.T) {
 	}
 }
 
+func TestHTTPServerAllowsLoopbackWhenEnabled(t *testing.T) {
+	path := writeListFile(t, "192.0.2.1\n")
+	wrapper := newListenerWrapperWithLoopback(t, "allow", []string{path}, nil, nil, true)
+	address := startHTTPServer(t, wrapper, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "loopback-ok")
+	}), nil)
+
+	response := rawHTTPRequest(t, address, "GET / HTTP/1.1\r\nHost: public.example.com\r\nConnection: close\r\n\r\n")
+	if !strings.Contains(string(response), "200 OK") || !strings.Contains(string(response), "loopback-ok") {
+		t.Fatalf("loopback client was not allowed: %q", response)
+	}
+}
+
 func TestHTTPServerDomainScope(t *testing.T) {
 	path := writeListFile(t, "192.0.2.1\n")
 	wrapper := newListenerWrapper(t, "allow", []string{path}, nil, []string{"admin.example.com"})

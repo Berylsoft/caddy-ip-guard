@@ -47,11 +47,17 @@ func newTestConfig(t *testing.T, mode string, files, ports, domains []string) *C
 
 func newListenerWrapper(t *testing.T, mode string, files, ports, domains []string) *ListenerWrapper {
 	t.Helper()
+	return newListenerWrapperWithLoopback(t, mode, files, ports, domains, false)
+}
+
+func newListenerWrapperWithLoopback(t *testing.T, mode string, files, ports, domains []string, allowLoopback bool) *ListenerWrapper {
+	t.Helper()
 	wrapper := &ListenerWrapper{}
 	wrapper.Mode = mode
 	wrapper.Files = files
 	wrapper.Ports = ports
 	wrapper.Domains = domains
+	wrapper.AllowLoopback = allowLoopback
 	if err := wrapper.provision(zap.NewNop()); err != nil {
 		t.Fatalf("provisioning listener wrapper: %v", err)
 	}
@@ -63,13 +69,14 @@ func newListenerWrapper(t *testing.T, mode string, files, ports, domains []strin
 	return wrapper
 }
 
-func newPacketWrapper(t *testing.T, mode string, files, ports, domains []string) *PacketConnWrapper {
+func newPacketWrapperWithLoopback(t *testing.T, mode string, files, ports, domains []string, allowLoopback bool) *PacketConnWrapper {
 	t.Helper()
 	wrapper := &PacketConnWrapper{}
 	wrapper.Mode = mode
 	wrapper.Files = files
 	wrapper.Ports = ports
 	wrapper.Domains = domains
+	wrapper.AllowLoopback = allowLoopback
 	if err := wrapper.provision(zap.NewNop()); err != nil {
 		t.Fatalf("provisioning packet wrapper: %v", err)
 	}

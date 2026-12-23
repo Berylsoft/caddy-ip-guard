@@ -9,13 +9,14 @@ import (
 
 func TestPacketConnWrapper(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		mode        string
-		content     string
-		usePort     bool
-		portMatches bool
-		domains     []string
-		wantReply   bool
+		name          string
+		mode          string
+		content       string
+		usePort       bool
+		portMatches   bool
+		domains       []string
+		allowLoopback bool
+		wantReply     bool
 	}{
 		{
 			name:    "deny list drops all scopes",
@@ -32,6 +33,13 @@ func TestPacketConnWrapper(t *testing.T) {
 			mode:      "allow",
 			content:   "127.0.0.1\n",
 			wantReply: true,
+		},
+		{
+			name:          "allow list passes loopback when enabled",
+			mode:          "allow",
+			content:       "192.0.2.1\n",
+			allowLoopback: true,
+			wantReply:     true,
 		},
 		{
 			name:        "deny list respects port scope",
@@ -74,7 +82,7 @@ func TestPacketConnWrapper(t *testing.T) {
 				}
 				ports = []string{strconv.Itoa(port)}
 			}
-			wrapper := newPacketWrapper(t, tc.mode, []string{path}, ports, tc.domains)
+			wrapper := newPacketWrapperWithLoopback(t, tc.mode, []string{path}, ports, tc.domains, tc.allowLoopback)
 			filtered := wrapper.WrapPacketConn(pc)
 
 			serverDone := make(chan struct{})

@@ -3,6 +3,7 @@ package ipguard
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,11 @@ type Config struct {
 	// per line. Empty lines and lines whose first non-space character is '#'
 	// are ignored. A trailing '# comment' is also ignored.
 	Files []string `json:"files,omitempty"`
+
+	// AllowLoopback lets loopback source addresses (127.0.0.0/8 and ::1) bypass
+	// the filter. It applies to both modes and to both the TCP listener wrapper
+	// and the UDP packet connection wrapper. Default: false.
+	AllowLoopback bool `json:"allow_loopback,omitempty"`
 
 	// Ports restricts the filter to these local destination ports. Entries may
 	// be single ports ("443") or inclusive ranges ("8443-8450"). If empty, the
@@ -56,6 +62,7 @@ type Config struct {
 	ports          portSet
 	domains        domainMatcher
 	prefixes       atomic.Pointer[prefixSet]
+	allowLoopback  bool
 	refresh        time.Duration
 	inspectTimeout time.Duration
 	stopCh         chan struct{}
@@ -112,6 +119,8 @@ func (c *Config) provision(logger *zap.Logger) error {
 		return errors.New("ip_guard: refresh_interval must not be negative")
 	}
 
+	allowLoopback := c.AllowLoopback
+
 	set, stamps, err := loadPrefixSets(files)
 	if err != nil {
 		return err
@@ -123,18 +132,18 @@ func (c *Config) provision(logger *zap.Logger) error {
 	c.domains = domains
 	c.inspectTimeout = inspectTimeout
 	c.refresh = refresh
+	c.allowLoopback = allowLoopback
 	c.logger = logger
 	c.prefixes.Store(set)
+	c.warnIfEmptyAllowList(set)
 
-	if mode == modeAllow && set.count == 0 {
-		logger.Warn("ip_guard: allow list is empty; every in-scope connection will be rejected")
-	}
 	logger.Debug("ip_guard provisioned",
 		zap.String("mode", mode.String()),
 		zap.Int("files", len(files)),
 		zap.Int("prefixes", set.count),
 		zap.Bool("port_scope", len(ports) > 0),
 		zap.Bool("domain_scope", domains.configured()),
+		zap.Bool("allow_loopback", allowLoopback),
 	)
 
 	if refresh > 0 {
@@ -190,11 +199,20 @@ func (c *Config) watch(stamps []fileStamp, stop <-chan struct{}, done chan<- str
 			c.prefixes.Store(set)
 			stamps = newStamps
 			c.logger.Info("ip_guard: reloaded IP list files", zap.Int("prefixes", set.count))
-			if c.mode == modeAllow && set.count == 0 {
-				c.logger.Warn("ip_guard: allow list is empty; every in-scope connection will be rejected")
-			}
+			c.warnIfEmptyAllowList(set)
 		}
 	}
+}
+
+func (c *Config) warnIfEmptyAllowList(set *prefixSet) {
+	if c.mode != modeAllow || set == nil || set.count != 0 || c.logger == nil {
+		return
+	}
+	if c.allowLoopback {
+		c.logger.Warn("ip_guard: allow list is empty; every in-scope non-loopback connection will be rejected")
+		return
+	}
+	c.logger.Warn("ip_guard: allow list is empty; every in-scope connection will be rejected")
 }
 
 // UnmarshalCaddyfile parses the following syntax:
@@ -204,12 +222,14 @@ func (c *Config) watch(stamps []fileStamp, stop <-chan struct{}, done chan<- str
 //		file <path...>
 //		port <port|start-end...>
 //		domain <hostname...>
+//		allow_loopback [true|false]
 //		refresh_interval <duration>
 //		inspect_timeout <duration>
 //	}
 //
 // The file, port, and domain directives may be repeated and accept multiple
 // arguments. Their plural forms (files, ports, domains) are also accepted.
+// A bare allow_loopback directive is equivalent to allow_loopback true.
 func (c *Config) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	d.Next() // consume wrapper name
 
@@ -227,6 +247,20 @@ func (c *Config) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			if d.NextArg() {
 				return d.ArgErr()
 			}
+
+		case "allow_loopback":
+			allowLoopback := true
+			if d.NextArg() {
+				value, err := strconv.ParseBool(d.Val())
+				if err != nil {
+					return d.Errf("parsing allow_loopback boolean %q: %v", d.Val(), err)
+				}
+				allowLoopback = value
+				if d.NextArg() {
+					return d.ArgErr()
+				}
+			}
+			c.AllowLoopback = allowLoopback
 
 		case "file", "files":
 			args := d.RemainingArgs()
